@@ -409,6 +409,7 @@ class ReservaControllerTest {
 		Cliente cliente = criarCliente();
 		Item item = criarItem("Betoneira", 10);
 		salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 4);
+		long totalAntes = reservaRepository.count();
 
 		ReservaRequest request = new ReservaRequest(
 				cliente.getId(),
@@ -424,6 +425,8 @@ class ReservaControllerTest {
 				.andExpect(jsonPath("$.status").value(409))
 				.andExpect(jsonPath("$.message", containsString("disponibilidade")))
 				.andExpect(jsonPath("$.message", containsString("Betoneira")));
+
+		assertThat(reservaRepository.count()).isEqualTo(totalAntes);
 	}
 
 	@Test
@@ -432,6 +435,7 @@ class ReservaControllerTest {
 		Item item = criarItem("Betoneira", 10);
 		salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3), 4);
 		salvarReserva(cliente, item, LocalDate.of(2026, 12, 4), LocalDate.of(2026, 12, 6), 4);
+		long totalAntes = reservaRepository.count();
 
 		ReservaRequest request = new ReservaRequest(
 				cliente.getId(),
@@ -445,12 +449,15 @@ class ReservaControllerTest {
 						.content(objectMapper.writeValueAsString(request)))
 				.andExpect(status().isConflict())
 				.andExpect(jsonPath("$.status").value(409));
+
+		assertThat(reservaRepository.count()).isEqualTo(totalAntes);
 	}
 
 	@Test
 	void deveRetornar409QuandoQuantidadeSolicitadaForMaiorQueTotalDoItem() throws Exception {
 		Cliente cliente = criarCliente();
 		Item item = criarItem("Betoneira", 5);
+		long totalAntes = reservaRepository.count();
 
 		ReservaRequest request = new ReservaRequest(
 				cliente.getId(),
@@ -465,6 +472,8 @@ class ReservaControllerTest {
 				.andExpect(status().isConflict())
 				.andExpect(jsonPath("$.status").value(409))
 				.andExpect(jsonPath("$.message", containsString("disponibilidade")));
+
+		assertThat(reservaRepository.count()).isEqualTo(totalAntes);
 	}
 
 	@Test
@@ -491,6 +500,7 @@ class ReservaControllerTest {
 		Cliente cliente = criarCliente();
 		Item item = criarItem("Betoneira", 10);
 		salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 1);
+		long totalAntes = reservaRepository.count();
 
 		ReservaRequest request = new ReservaRequest(
 				cliente.getId(),
@@ -504,6 +514,8 @@ class ReservaControllerTest {
 						.content(objectMapper.writeValueAsString(request)))
 				.andExpect(status().isConflict())
 				.andExpect(jsonPath("$.status").value(409));
+
+		assertThat(reservaRepository.count()).isEqualTo(totalAntes);
 	}
 
 	@Test
