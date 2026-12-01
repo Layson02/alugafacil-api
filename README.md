@@ -11,23 +11,25 @@ de datas e reservas acima da disponibilidade.
 ## Tecnologias
 
 - Java 21
-- Spring Boot
+- Spring Boot 4.1.2
 - Spring Web MVC
 - Spring Data JPA
 - Bean Validation
 - Flyway
 - SQL Server
+- H2 Database (`2.5.252`, modo Plug-and-Play e testes)
+- Lombok
+- JUnit 5 / MockMvc
 - Maven
 
-## Funcionalidades previstas
+## Funcionalidades
 
-- Cadastro de clientes
-- Cadastro e gerenciamento de itens
-- Criação e consulta de reservas
-- Validação de disponibilidade por período
-- Registro de retiradas
-- Registro de devoluções
-- Testes automatizados
+- Cadastro de clientes (CRUD completo, filtro por nome e unicidade de documento/e-mail)
+- Cadastro e gerenciamento de itens (CRUD e desativação lógica)
+- Criação e consulta de reservas com múltiplos itens
+- Validação transacional de disponibilidade por período (`409 Conflict`)
+- Tratamento global de erros padronizado (`400`, `404`, `409`)
+- Testes automatizados (77 testes cobrindo validação, repositórios e controllers)
 
 ## Modelo de Dados (DER)
 
@@ -87,11 +89,56 @@ erDiagram
     }
 ```
 
+> **Nota:** as tabelas `retiradas` e `devolucoes` já integram a migration inicial (`V1`) para deixar o banco preparado para evoluções futuras da API.
+
+## Endpoints da API
+
+| Recurso | Método | Rota | Descrição | Retorno esperado |
+| --- | --- | --- | --- | --- |
+| Clientes | `POST` | `/clientes` | Cadastra um novo cliente | `201 Created` |
+| Clientes | `GET` | `/clientes` | Lista clientes (filtro opcional `?nome=`) | `200 OK` |
+| Clientes | `GET` | `/clientes/{id}` | Busca cliente por ID | `200 OK` |
+| Clientes | `PUT` | `/clientes/{id}` | Atualiza os dados de um cliente | `200 OK` |
+| Clientes | `DELETE` | `/clientes/{id}` | Remove um cliente | `204 No Content` |
+| Itens | `POST` | `/itens` | Cadastra um novo item | `201 Created` |
+| Itens | `GET` | `/itens` | Lista todos os itens | `200 OK` |
+| Itens | `GET` | `/itens/{id}` | Busca item por ID | `200 OK` |
+| Itens | `PUT` | `/itens/{id}` | Atualiza os dados de um item | `200 OK` |
+| Itens | `PATCH` | `/itens/{id}/desativar` | Desativa logicamente um item | `204 No Content` |
+| Reservas | `POST` | `/reservas` | Cria uma reserva com um ou mais itens | `201 Created` |
+| Reservas | `GET` | `/reservas` | Lista todas as reservas | `200 OK` |
+| Reservas | `GET` | `/reservas/{id}` | Busca reserva por ID | `200 OK` |
+
+> Com a aplicação rodando em `http://localhost:8080`, consulte [Requisicoes.md](Requisicoes.md) para copiar payloads JSON e testar todos os endpoints.
+
+### Tratamento padronizado de erros
+
+As exceções da API são tratadas de forma centralizada (`GlobalExceptionHandler`) e retornam um JSON padronizado (`timestamp`, `status`, `error`, `message`, `path` e `fieldErrors`):
+
+- **`400 Bad Request`**: falha de validação nos dados enviados (campos obrigatórios, formatos inválidos ou período inválido).
+- **`404 Not Found`**: cliente, item ou reserva não encontrado pelo ID informado.
+- **`409 Conflict`**: conflito de unicidade (documento/e-mail já cadastrado), tentativa de reservar item inativo ou falta de disponibilidade no período solicitado.
+
+## Regra principal (disponibilidade)
+
+Uma reserva conflita com outra existente quando os períodos se sobrepõem segundo a fórmula:
+
+```text
+inicioExistente <= fimSolicitado
+e
+fimExistente >= inicioSolicitado
+```
+
+- **Datas adjacentes:** permitidas (ex.: reserva existente de `01` a `05` e nova reserva começando no dia `06` não conflitam).
+- **Borda inclusiva:** se a nova reserva começar exatamente no último dia de uma reserva existente (ex.: `05`), há sobreposição e as quantidades são somadas.
+- **Reservas canceladas:** registros com status `CANCELADA` são ignorados no cálculo de disponibilidade.
+- **Consistência transacional:** a validação e a gravação ocorrem dentro de uma mesma transação com lock pessimista nos itens ordenados por `id` (`@Lock(LockModeType.PESSIMISTIC_WRITE)`), evitando condições de corrida e deadlocks. Se qualquer item exceder `quantidadeTotal`, a API retorna `409 Conflict` e nenhuma reserva parcial é persistida.
+
 ## Pré-requisitos
 
 - JDK 21
-- SQL Server, quando a aplicação precisar acessar o banco
 - Git
+- SQL Server *(opcional — necessário apenas quando desejar executar fora do modo H2 Plug-and-Play)*
 
 Verifique a instalação:
 
@@ -100,84 +147,74 @@ java -version
 .\mvnw.cmd -version
 ```
 
-## Configuração por variáveis de ambiente
+## Configuração e execução da aplicação
 
-As credenciais e a conexão com o banco não devem ser gravadas no Git.
-O Spring Boot reconhece automaticamente as variáveis
-`SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` e
-`SPRING_DATASOURCE_PASSWORD`. O arquivo
-[application-example.properties](src/main/resources/application-example.properties)
-mostra a configuração equivalente em formato `.properties`.
+A aplicação pode ser executada em **modo H2 Plug-and-Play** (sem instalação de banco externo) ou conectada ao **SQL Server**.
 
-### Windows PowerShell
+### Modo 1 — Plug-and-Play com H2 (padrão)
 
-Defina as variáveis na sessão atual do terminal:
+Caso nenhuma variável `SPRING_DATASOURCE_*` seja definida (e não exista um arquivo `application-local.properties`), a aplicação inicia automaticamente com banco **H2 em memória** configurado em modo `MSSQLServer`, executa as migrations do Flyway na subida e disponibiliza o console web do banco.
 
 ```powershell
+# Windows PowerShell
+.\mvnw.cmd spring-boot:run
+```
+
+```bash
+# Linux/macOS
+./mvnw spring-boot:run
+```
+
+Console H2 (com a aplicação em execução):
+- **URL:** `http://localhost:8080/h2-console`
+- **JDBC URL:** `jdbc:h2:mem:alugafacil`
+- **User Name:** `sa`
+- **Password:** *(em branco)*
+
+### Modo 2 — SQL Server
+
+> **Primeira execução:** antes de subir a aplicação pela primeira vez no SQL Server, crie o banco vazio (`CREATE DATABASE alugafacil;`). O **Flyway** executará as migrations automaticamente para criar tabelas, relacionamentos e índices.
+
+As credenciais não devem ser gravadas no Git. Passe a conexão via variáveis de ambiente `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` e `SPRING_DATASOURCE_PASSWORD`, ou pelo arquivo local opcional `src/main/resources/application-local.properties` (ignorado pelo Git; modelo em [application-example.properties](src/main/resources/application-example.properties)).
+
+```powershell
+# Windows PowerShell
 $env:SPRING_DATASOURCE_URL = "jdbc:sqlserver://localhost:1433;databaseName=alugafacil;encrypt=true;trustServerCertificate=true"
 $env:SPRING_DATASOURCE_USERNAME = "sa"
 $env:SPRING_DATASOURCE_PASSWORD = "sua-senha-local"
 ```
 
-Para verificar sem exibir a senha:
-
-```powershell
-Write-Output $env:SPRING_DATASOURCE_URL
-Write-Output $env:SPRING_DATASOURCE_USERNAME
-if ($env:SPRING_DATASOURCE_PASSWORD) { Write-Output "SPRING_DATASOURCE_PASSWORD configurada" }
-```
-
-Para tornar as variáveis permanentes no usuário do Windows, use o Painel de
-Controle ou:
-
-```powershell
-[Environment]::SetEnvironmentVariable("SPRING_DATASOURCE_URL", "jdbc:sqlserver://localhost:1433;databaseName=alugafacil;encrypt=true;trustServerCertificate=true", "User")
-[Environment]::SetEnvironmentVariable("SPRING_DATASOURCE_USERNAME", "sa", "User")
-[Environment]::SetEnvironmentVariable("SPRING_DATASOURCE_PASSWORD", "sua-senha-local", "User")
-```
-
-
-### Linux/macOS
-
 ```bash
+# Linux/macOS
 export SPRING_DATASOURCE_URL='jdbc:sqlserver://localhost:1433;databaseName=alugafacil;encrypt=true;trustServerCertificate=true'
 export SPRING_DATASOURCE_USERNAME='sa'
 export SPRING_DATASOURCE_PASSWORD='sua-senha-local'
 ```
 
-
-## Executar a aplicação
-
-Com as variáveis configuradas:
-
-```powershell
-.\mvnw.cmd spring-boot:run
-```
-
-Linux/macOS:
-
-```bash
-./mvnw spring-boot:run
-```
+Depois, inicie a aplicação com o mesmo comando do Modo 1.
 
 ## Executar os testes
 
-Windows:
+Por padrão, a suíte executa em H2 em memória:
 
 ```powershell
+# Windows PowerShell
 .\mvnw.cmd test
 ```
 
-Linux/macOS:
-
 ```bash
+# Linux/macOS
 ./mvnw test
 ```
 
-## Regra principal
+Para executar a suíte contra o SQL Server local, defina as variáveis `TEST_DATASOURCE_*` na sessão antes de rodar o Maven:
 
-Uma reserva deve ser recusada quando a quantidade solicitada ultrapassar a
-disponibilidade do item no período informado.
+```powershell
+$env:TEST_DATASOURCE_URL = "jdbc:sqlserver://localhost:1433;databaseName=alugafacil;encrypt=true;trustServerCertificate=true"
+$env:TEST_DATASOURCE_USERNAME = "sa"
+$env:TEST_DATASOURCE_PASSWORD = "sua-senha-local"
+.\mvnw.cmd test
+```
 
 ## Organização do trabalho
 
