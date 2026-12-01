@@ -366,6 +366,213 @@ class ReservaControllerTest {
 	}
 
 	@Test
+	void deveAceitarReservaQuandoNaoHouverSobreposicao() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 10);
+		salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 5);
+
+		ReservaRequest request = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 6),
+				LocalDate.of(2026, 12, 10),
+				List.of(new ReservaItemRequest(item.getId(), 5))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.status").value("PENDENTE"));
+	}
+
+	@Test
+	void deveAceitarReservaQuandoSomaNoPeriodoAindaCouber() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 10);
+		salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 4);
+
+		ReservaRequest request = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 3),
+				LocalDate.of(2026, 12, 7),
+				List.of(new ReservaItemRequest(item.getId(), 6))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isCreated());
+	}
+
+	@Test
+	void deveRetornar409QuandoSomaNoPeriodoUltrapassarTotal() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 10);
+		salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 4);
+
+		ReservaRequest request = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 3),
+				LocalDate.of(2026, 12, 7),
+				List.of(new ReservaItemRequest(item.getId(), 7))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409))
+				.andExpect(jsonPath("$.message", containsString("disponibilidade")))
+				.andExpect(jsonPath("$.message", containsString("Betoneira")));
+	}
+
+	@Test
+	void deveSomarTodasAsReservasSobrepostasAoPeriodo() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 10);
+		salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3), 4);
+		salvarReserva(cliente, item, LocalDate.of(2026, 12, 4), LocalDate.of(2026, 12, 6), 4);
+
+		ReservaRequest request = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 2),
+				LocalDate.of(2026, 12, 5),
+				List.of(new ReservaItemRequest(item.getId(), 3))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409));
+	}
+
+	@Test
+	void deveRetornar409QuandoQuantidadeSolicitadaForMaiorQueTotalDoItem() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 5);
+
+		ReservaRequest request = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 1),
+				LocalDate.of(2026, 12, 5),
+				List.of(new ReservaItemRequest(item.getId(), 6))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409))
+				.andExpect(jsonPath("$.message", containsString("disponibilidade")));
+	}
+
+	@Test
+	void deveAceitarReservaComDatasAdjacentes() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 10);
+		salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 10);
+
+		ReservaRequest request = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 6),
+				LocalDate.of(2026, 12, 7),
+				List.of(new ReservaItemRequest(item.getId(), 10))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isCreated());
+	}
+
+	@Test
+	void deveRetornar409QuandoPeriodoComecarNoUltimoDiaDeOutraReserva() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 10);
+		salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 1);
+
+		ReservaRequest request = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 5),
+				LocalDate.of(2026, 12, 7),
+				List.of(new ReservaItemRequest(item.getId(), 10))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409));
+	}
+
+	@Test
+	void naoDevePersistirNadaQuandoUmDosItensNaoTiverDisponibilidade() throws Exception {
+		Cliente cliente = criarCliente();
+		Item esgotado = criarItem("Item Esgotado", 10);
+		Item disponivel = criarItem("Item Disponível", 10);
+		salvarReserva(cliente, esgotado, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 10);
+		long totalAntes = reservaRepository.count();
+
+		ReservaRequest request = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 3),
+				LocalDate.of(2026, 12, 7),
+				List.of(
+						new ReservaItemRequest(disponivel.getId(), 1),
+						new ReservaItemRequest(esgotado.getId(), 1)
+				)
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.message", containsString("Item Esgotado")));
+
+		assertThat(reservaRepository.count()).isEqualTo(totalAntes);
+	}
+
+	@Test
+	void naoDeveConsiderarReservasCanceladas() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 5);
+		salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 5,
+				StatusReserva.CANCELADA);
+
+		ReservaRequest request = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 3),
+				LocalDate.of(2026, 12, 7),
+				List.of(new ReservaItemRequest(item.getId(), 5))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isCreated());
+	}
+
+	@Test
+	void naoDeveConsiderarReservasForaDoPeriodo() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 5);
+		salvarReserva(cliente, item, LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 15), 5);
+
+		ReservaRequest request = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 1),
+				LocalDate.of(2026, 12, 5),
+				List.of(new ReservaItemRequest(item.getId(), 5))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(request)))
+				.andExpect(status().isCreated());
+	}
+
+	@Test
 	void deveRetornar404ParaReservaInexistente() throws Exception {
 		mockMvc.perform(get("/reservas/{id}", 999999L))
 				.andExpect(status().isNotFound())
@@ -393,10 +600,16 @@ class ReservaControllerTest {
 	}
 
 	private Reserva salvarReserva(Cliente cliente, Item item, LocalDate inicio, LocalDate fim, int quantidade) {
+		return salvarReserva(cliente, item, inicio, fim, quantidade, StatusReserva.PENDENTE);
+	}
+
+	private Reserva salvarReserva(Cliente cliente, Item item, LocalDate inicio, LocalDate fim, int quantidade,
+			StatusReserva status) {
 		Reserva reserva = Reserva.builder()
 				.cliente(cliente)
 				.dataInicio(inicio)
 				.dataFim(fim)
+				.status(status)
 				.build();
 
 		ReservaItem reservaItem = ReservaItem.builder()
