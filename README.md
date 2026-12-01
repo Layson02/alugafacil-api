@@ -26,10 +26,11 @@ de datas e reservas acima da disponibilidade.
 
 - Cadastro de clientes (CRUD completo, filtro por nome e unicidade de documento/e-mail)
 - Cadastro e gerenciamento de itens (CRUD e desativação lógica)
-- Criação e consulta de reservas com múltiplos itens
+- Criação, consulta, cancelamento lógico e remoção segura de reservas com múltiplos itens
 - Validação transacional de disponibilidade por período (`409 Conflict`)
+- Registro e consulta de retiradas e devoluções vinculados à reserva
 - Tratamento global de erros padronizado (`400`, `404`, `409`)
-- Testes automatizados (77 testes cobrindo validação, repositórios e controllers)
+- Testes automatizados (95 testes cobrindo validação, repositórios, controllers e ciclo completo de reservas)
 
 ## Modelo de Dados (DER)
 
@@ -89,8 +90,6 @@ erDiagram
     }
 ```
 
-> **Nota:** as tabelas `retiradas` e `devolucoes` já integram a migration inicial (`V1`) para deixar o banco preparado para evoluções futuras da API.
-
 ## Endpoints da API
 
 | Recurso | Método | Rota | Descrição | Retorno esperado |
@@ -108,6 +107,14 @@ erDiagram
 | Reservas | `POST` | `/reservas` | Cria uma reserva com um ou mais itens | `201 Created` |
 | Reservas | `GET` | `/reservas` | Lista todas as reservas | `200 OK` |
 | Reservas | `GET` | `/reservas/{id}` | Busca reserva por ID | `200 OK` |
+| Reservas | `PATCH` | `/reservas/{id}/cancelar` | Cancela logicamente uma reserva e libera a disponibilidade | `200 OK` |
+| Reservas | `DELETE` | `/reservas/{id}` | Remove uma reserva sem retirada ou devolução registrada | `204 No Content` |
+| Retiradas | `POST` | `/reservas/{reservaId}/retirada` | Registra a retirada da reserva (status `RETIRADA`) | `201 Created` |
+| Retiradas | `GET` | `/reservas/{reservaId}/retirada` | Consulta a retirada de uma reserva | `200 OK` |
+| Retiradas | `GET` | `/retiradas` | Lista todas as retiradas registradas | `200 OK` |
+| Devoluções | `POST` | `/reservas/{reservaId}/devolucao` | Registra a devolução da reserva (status `DEVOLVIDA`) | `201 Created` |
+| Devoluções | `GET` | `/reservas/{reservaId}/devolucao` | Consulta a devolução de uma reserva | `200 OK` |
+| Devoluções | `GET` | `/devolucoes` | Lista todas as devoluções registradas | `200 OK` |
 
 > Com a aplicação rodando em `http://localhost:8080`, consulte [Requisicoes.md](Requisicoes.md) para copiar payloads JSON e testar todos os endpoints.
 
@@ -116,8 +123,8 @@ erDiagram
 As exceções da API são tratadas de forma centralizada (`GlobalExceptionHandler`) e retornam um JSON padronizado (`timestamp`, `status`, `error`, `message`, `path` e `fieldErrors`):
 
 - **`400 Bad Request`**: falha de validação nos dados enviados (campos obrigatórios, formatos inválidos ou período inválido).
-- **`404 Not Found`**: cliente, item ou reserva não encontrado pelo ID informado.
-- **`409 Conflict`**: conflito de unicidade (documento/e-mail já cadastrado), tentativa de reservar item inativo ou falta de disponibilidade no período solicitado.
+- **`404 Not Found`**: cliente, item, reserva, retirada ou devolução não encontrado.
+- **`409 Conflict`**: conflito de unicidade (documento/e-mail já cadastrado), tentativa de reservar item inativo, falta de disponibilidade no período solicitado, transição inválida de status na reserva/retirada/devolução ou tentativa de remover reserva que já possui retirada/devolução.
 
 ## Regra principal (disponibilidade)
 
@@ -131,7 +138,7 @@ fimExistente >= inicioSolicitado
 
 - **Datas adjacentes:** permitidas (ex.: reserva existente de `01` a `05` e nova reserva começando no dia `06` não conflitam).
 - **Borda inclusiva:** se a nova reserva começar exatamente no último dia de uma reserva existente (ex.: `05`), há sobreposição e as quantidades são somadas.
-- **Reservas canceladas:** registros com status `CANCELADA` são ignorados no cálculo de disponibilidade.
+- **Reservas canceladas ou devolvidas:** registros com status `CANCELADA` ou `DEVOLVIDA` são ignorados no cálculo de disponibilidade.
 - **Consistência transacional:** a validação e a gravação ocorrem dentro de uma mesma transação com lock pessimista nos itens ordenados por `id` (`@Lock(LockModeType.PESSIMISTIC_WRITE)`), evitando condições de corrida e deadlocks. Se qualquer item exceder `quantidadeTotal`, a API retorna `409 Conflict` e nenhuma reserva parcial é persistida.
 
 ## Pré-requisitos

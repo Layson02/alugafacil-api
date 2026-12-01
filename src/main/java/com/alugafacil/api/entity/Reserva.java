@@ -75,6 +75,18 @@ public class Reserva {
 		this.itens.add(item);
 	}
 
+	public void cancelar() {
+		this.status = StatusReserva.CANCELADA;
+	}
+
+	public void marcarComoRetirada() {
+		this.status = StatusReserva.RETIRADA;
+	}
+
+	public void marcarComoDevolvida() {
+		this.status = StatusReserva.DEVOLVIDA;
+	}
+
 	@Override
 	public boolean equals(Object o) {
 		if (this == o) {

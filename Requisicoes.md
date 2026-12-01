@@ -321,4 +321,59 @@ Tenta reservar o item `3` desativado anteriormente:
 
 ---
 
+## 4. Ciclo de Vida: Cancelamento, Remoção, Retiradas e Devoluções
+
+Dando sequência às **3** reservas válidas criadas na seção anterior (`1`, `2` e `3`):
+
+### 4.1. Cancelar reserva (`PATCH /reservas/3/cancelar`) — `200 OK`
+
+Cancela logicamente a reserva `3`, alterando seu status para `CANCELADA` e liberando a disponibilidade dos itens reservados:
+
+- `PATCH http://localhost:8080/reservas/3/cancelar`
+
+### 4.2. Remover reserva (`DELETE /reservas/3`) — `204 No Content`
+
+Remove fisicamente a reserva `3` (permitido enquanto não houver retirada ou devolução registrada):
+
+- `DELETE http://localhost:8080/reservas/3`
+
+### 4.3. Registrar retirada (`POST /reservas/1/retirada`) — `201 Created`
+
+Registra a retirada da reserva `1`, atualizando o status da reserva para `RETIRADA`. Tanto o corpo JSON quanto o campo `dataRetirada` são opcionais (quando omitida, a API utiliza a data e hora atuais):
+
+```json
+{
+  "observacao": "Equipamento conferido e entregue sem avarias"
+}
+```
+
+### 4.4. Consultar retiradas (`GET`) — `200 OK`
+
+- Consultar retirada da reserva `1`: `GET http://localhost:8080/reservas/1/retirada`
+- Listar todas as retiradas: `GET http://localhost:8080/retiradas`
+
+### 4.5. Registrar devolução (`POST /reservas/1/devolucao`) — `201 Created`
+
+Registra a devolução da reserva `1`, atualizando o status da reserva para `DEVOLVIDA` e liberando os itens no cálculo de disponibilidade. Assim como na retirada, o corpo JSON e o campo `dataDevolucao` são opcionais:
+
+```json
+{
+  "observacao": "Equipamento devolvido em perfeito estado"
+}
+```
+
+### 4.6. Consultar devoluções (`GET`) — `200 OK`
+
+- Consultar devolução da reserva `1`: `GET http://localhost:8080/reservas/1/devolucao`
+- Listar todas as devoluções: `GET http://localhost:8080/devolucoes`
+
+### 4.7. Exemplos de erro esperados no ciclo de vida
+
+- **Devolução sem retirada prévia (`POST /reservas/2/devolucao`) — `409 Conflict`:** a reserva `2` ainda está `PENDENTE`.
+- **Retirada duplicada ou de reserva já devolvida (`POST /reservas/1/retirada`) — `409 Conflict`:** a reserva `1` já foi devolvida.
+- **Cancelar ou remover reserva já retirada/devolvida (`PATCH /reservas/1/cancelar` ou `DELETE /reservas/1`) — `409 Conflict`:** a reserva `1` possui retirada/devolução registrada.
+- **Retirada não encontrada (`GET /reservas/2/retirada` ou `GET /reservas/999999/retirada`) — `404 Not Found`**
+
+---
+
 [Voltar para o README](./README.md)

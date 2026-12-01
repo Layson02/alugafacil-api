@@ -17,14 +17,14 @@ public interface ReservaItemRepository extends JpaRepository<ReservaItem, Long> 
 			where ri.item.id in :itemIds
 			  and ri.reserva.dataInicio <= :dataFim
 			  and ri.reserva.dataFim >= :dataInicio
-			  and ri.reserva.status <> :statusIgnorado
+			  and ri.reserva.status not in :statusesIgnorados
 			group by ri.item.id
 			""")
 	List<QuantidadeReservada> somarQuantidadesReservadasNoPeriodo(
 			@Param("itemIds") Collection<Long> itemIds,
 			@Param("dataInicio") LocalDate dataInicio,
 			@Param("dataFim") LocalDate dataFim,
-			@Param("statusIgnorado") StatusReserva statusIgnorado);
+			@Param("statusesIgnorados") Collection<StatusReserva> statusesIgnorados);
 
 	interface QuantidadeReservada {
 

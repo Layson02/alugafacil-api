@@ -5,7 +5,9 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -587,6 +589,151 @@ class ReservaControllerTest {
 	@Test
 	void deveRetornar404ParaReservaInexistente() throws Exception {
 		mockMvc.perform(get("/reservas/{id}", 999999L))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.status").value(404))
+				.andExpect(jsonPath("$.message", containsString("999999")));
+	}
+
+	@Test
+	void deveCancelarReservaPendenteEConfirmadaComSucesso() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 10);
+		Reserva pendente = salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 3), 2,
+				StatusReserva.PENDENTE);
+		Reserva confirmada = salvarReserva(cliente, item, LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 7), 3,
+				StatusReserva.CONFIRMADA);
+
+		mockMvc.perform(patch("/reservas/{id}/cancelar", pendente.getId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(pendente.getId()))
+				.andExpect(jsonPath("$.status").value("CANCELADA"));
+
+		mockMvc.perform(patch("/reservas/{id}/cancelar", confirmada.getId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(confirmada.getId()))
+				.andExpect(jsonPath("$.status").value("CANCELADA"));
+
+		assertThat(reservaRepository.findById(pendente.getId()).orElseThrow().getStatus())
+				.isEqualTo(StatusReserva.CANCELADA);
+		assertThat(reservaRepository.findById(confirmada.getId()).orElseThrow().getStatus())
+				.isEqualTo(StatusReserva.CANCELADA);
+	}
+
+	@Test
+	void deveLiberarDisponibilidadeAposCancelarReserva() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 5);
+		Reserva reserva = salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 5);
+
+		ReservaRequest novaReserva = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 2),
+				LocalDate.of(2026, 12, 4),
+				List.of(new ReservaItemRequest(item.getId(), 5))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(novaReserva)))
+				.andExpect(status().isConflict());
+
+		mockMvc.perform(patch("/reservas/{id}/cancelar", reserva.getId()))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("CANCELADA"));
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(novaReserva)))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.status").value("PENDENTE"));
+	}
+
+	@Test
+	void deveRetornar409AoCancelarReservaJaCanceladaRetiradaOuDevolvida() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 10);
+		Reserva cancelada = salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 2), 1,
+				StatusReserva.CANCELADA);
+		Reserva retirada = salvarReserva(cliente, item, LocalDate.of(2026, 12, 3), LocalDate.of(2026, 12, 4), 1,
+				StatusReserva.RETIRADA);
+		Reserva devolvida = salvarReserva(cliente, item, LocalDate.of(2026, 12, 5), LocalDate.of(2026, 12, 6), 1,
+				StatusReserva.DEVOLVIDA);
+
+		mockMvc.perform(patch("/reservas/{id}/cancelar", cancelada.getId()))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409));
+
+		mockMvc.perform(patch("/reservas/{id}/cancelar", retirada.getId()))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409));
+
+		mockMvc.perform(patch("/reservas/{id}/cancelar", devolvida.getId()))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409));
+	}
+
+	@Test
+	void deveRetornar404AoCancelarReservaInexistente() throws Exception {
+		mockMvc.perform(patch("/reservas/{id}/cancelar", 999999L))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.status").value(404))
+				.andExpect(jsonPath("$.message", containsString("999999")));
+	}
+
+	@Test
+	void deveRemoverReservaPendenteECanceladaELiberarDisponibilidade() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 5);
+		Reserva pendente = salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 5), 5,
+				StatusReserva.PENDENTE);
+		Reserva cancelada = salvarReserva(cliente, item, LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 12), 2,
+				StatusReserva.CANCELADA);
+
+		mockMvc.perform(delete("/reservas/{id}", pendente.getId()))
+				.andExpect(status().isNoContent());
+		assertThat(reservaRepository.findById(pendente.getId())).isEmpty();
+
+		mockMvc.perform(delete("/reservas/{id}", cancelada.getId()))
+				.andExpect(status().isNoContent());
+		assertThat(reservaRepository.findById(cancelada.getId())).isEmpty();
+
+		ReservaRequest novaReserva = new ReservaRequest(
+				cliente.getId(),
+				LocalDate.of(2026, 12, 1),
+				LocalDate.of(2026, 12, 5),
+				List.of(new ReservaItemRequest(item.getId(), 5))
+		);
+
+		mockMvc.perform(post("/reservas")
+						.contentType(MediaType.APPLICATION_JSON)
+						.content(objectMapper.writeValueAsString(novaReserva)))
+				.andExpect(status().isCreated());
+	}
+
+	@Test
+	void deveRetornar409AoRemoverReservaRetiradaOuDevolvida() throws Exception {
+		Cliente cliente = criarCliente();
+		Item item = criarItem("Betoneira", 10);
+		Reserva retirada = salvarReserva(cliente, item, LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 2), 1,
+				StatusReserva.RETIRADA);
+		Reserva devolvida = salvarReserva(cliente, item, LocalDate.of(2026, 12, 3), LocalDate.of(2026, 12, 4), 1,
+				StatusReserva.DEVOLVIDA);
+
+		mockMvc.perform(delete("/reservas/{id}", retirada.getId()))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409));
+
+		mockMvc.perform(delete("/reservas/{id}", devolvida.getId()))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.status").value(409));
+
+		assertThat(reservaRepository.findById(retirada.getId())).isPresent();
+		assertThat(reservaRepository.findById(devolvida.getId())).isPresent();
+	}
+
+	@Test
+	void deveRetornar404AoRemoverReservaInexistente() throws Exception {
+		mockMvc.perform(delete("/reservas/{id}", 999999L))
 				.andExpect(status().isNotFound())
 				.andExpect(jsonPath("$.status").value(404))
 				.andExpect(jsonPath("$.message", containsString("999999")));
